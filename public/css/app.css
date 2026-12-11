@@ -208,20 +208,22 @@ th { background: var(--soft); letter-spacing: .06em; }
 .statement p { max-width: 520px; margin: 0 auto 28px; font: 14px/1.8 var(--mono); color: #444; }
 @media (max-width: 991px) { .tiles { grid-template-columns: repeat(2, 1fr); } .banner { height: 420px; } }
 @media (max-width: 600px) { .banners { grid-template-columns: 1fr; } .banner { height: 360px; border-right: 0; border-bottom: 1px solid var(--line); } .sec-head { padding: 0 16px 18px; } .statement h2 { font-size: 22px; } }
+
 /* ---------- Logo: keep the navbar the same size as before ---------- */
 :root { --logo-h: 28px; }           /* logo height: try 24px, 28px, 34px */
 
 .site-header .bar { height: var(--head); }
 .site-header .brand.has-logo { display: flex; align-items: center; justify-content: center; height: var(--head); padding: 0; overflow: hidden; }
 .site-header .brand.has-logo img { height: var(--logo-h) !important; width: auto !important; max-height: var(--logo-h) !important; max-width: 50vw; object-fit: contain; }
+
 /* ---------- Footer picture on the right ---------- */
 :root { --footer-logo: 56px; }       /* size of the right-hand picture */
 .monogram.has-img { width: var(--footer-logo); height: var(--footer-logo); border: 0; border-radius: 0; overflow: hidden; }
 .monogram.has-img img { width: 100%; height: 100%; object-fit: contain; }
-/* ---------- Copyright line like the reference ---------- */
-.site-footer .copyright { font: 400 14px var(--font); letter-spacing: 0; color: #111; padding: 22px 0 6px; text-align: center; }
+
 /* ---------- Copyright line: same lettering as the reference ---------- */
 .site-footer .copyright { font-family: 'Nunito', Arial, sans-serif; font-weight: 400; font-size: 15px; letter-spacing: 0; color: #111; text-align: center; padding: 22px 0 6px; }
+
 /* ---------- Checkout ---------- */
 .checkout { max-width: 1100px; margin: 0 auto; padding: 40px 20px 70px; }
 .checkout h1 { font-size: 18px; letter-spacing: .24em; margin-bottom: 24px; }
@@ -272,6 +274,7 @@ th { background: var(--soft); letter-spacing: .06em; }
 @media (max-width: 600px) {
     .two, .suc-grid { grid-template-columns: 1fr; }
 }
+
 /* ---------- Bank transfer QR page ---------- */
 .payqr { max-width: 480px; margin: 0 auto; padding: 50px 20px 80px; text-align: center; }
 .payqr h1 { font-size: 18px; letter-spacing: .24em; margin-bottom: 12px; }
@@ -279,10 +282,48 @@ th { background: var(--soft); letter-spacing: .06em; }
 .qr-box img { width: 100%; max-width: 340px; height: auto; }
 .pay-info { border: 1px solid var(--line); padding: 8px 18px; margin-bottom: 20px; text-align: left; }
 .payqr .btn-black { margin-top: 18px; }
+
 /* ---------- Shipping lines ---------- */
 .cart-sums { padding: 14px 0 0; border-top: 1px solid var(--line); font: 13px var(--mono); }
 .cart-sums > div { display: flex; justify-content: space-between; padding: 5px 0; }
 .ship-hint { font: 700 11px var(--mono); letter-spacing: .08em; padding: 8px 10px; margin: 8px 0; border: 1px dashed var(--ink); text-align: center; }
+
 /* ---------- PayWay QR page ---------- */
 .payqr .btn-line { margin-top: 6px; }
 #pay-state { font-weight: 700; letter-spacing: .08em; margin-top: 18px; }
+
+/* ---------- Payment page ---------- */
+.payx { max-width: 980px; margin: 0 auto; padding: 40px 20px 80px; }
+.payx-head { text-align: center; margin-bottom: 30px; }
+.payx-head h1 { font-size: 18px; letter-spacing: .22em; }
+.payx-head p { font: 12px var(--mono); color: var(--mute); margin-top: 8px; letter-spacing: .06em; }
+.payx-head strong { color: var(--ink); }
+.payx-grid { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 48px; align-items: start; }
+
+.payx-qr { position: relative; border: 1px solid var(--ink); padding: 18px; text-align: center; background: #fff; }
+.payx-qr img { display: block; width: 100%; max-width: 360px; height: auto; margin: 0 auto; transition: opacity .4s; }
+.payx-qr.expired img { opacity: .12; }
+.payx-timer { margin-top: 14px; font: 12px var(--mono); letter-spacing: .1em; color: var(--mute); }
+.payx-timer strong { color: var(--ink); font-size: 15px; }
+.payx-state { margin-top: 10px; padding: 12px; background: var(--soft); font: 700 11px var(--mono); letter-spacing: .1em; }
+.pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); margin-right: 8px; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+.open-aba { display: none; margin: 16px 0 0; }
+
+.payx-label { font: 700 11px var(--mono); letter-spacing: .16em; color: var(--mute); margin-bottom: 8px; }
+.payx-amount { font: 700 44px/1.1 var(--font); letter-spacing: -.01em; }
+.payx-amount small { font-size: 16px; letter-spacing: .1em; margin-left: 4px; }
+.payx-sub { margin-top: 6px; font: 12px var(--mono); color: var(--mute); }
+
+.payx-steps { list-style: none; margin: 28px 0; display: grid; gap: 16px; }
+.payx-steps li { display: flex; gap: 14px; align-items: flex-start; font: 13px/1.6 var(--mono); }
+.payx-steps li span { flex: none; width: 28px; height: 28px; border: 1px solid var(--ink); border-radius: 50%; text-align: center; font: 700 12px/26px var(--mono); }
+
+.payx-sum { border-top: 1px solid var(--line); margin-top: 26px; padding-top: 18px; }
+.payx-sum .co-row span:first-child { max-width: 70%; text-transform: uppercase; }
+
+@media (max-width: 900px) {
+    .payx-grid { grid-template-columns: 1fr; gap: 28px; }
+    .open-aba { display: block; }
+    .payx-amount { font-size: 36px; }
+}

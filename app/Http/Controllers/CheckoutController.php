@@ -166,6 +166,8 @@ class CheckoutController extends Controller
                 try {
                     $order->update(['payment_ref' => $tranId]);
                     $payway = PayWay::generateQr($order, $tranId);
+                    $payway['expires_at'] = now()->addMinutes((int) config('payway.lifetime'))->timestamp;
+
                     Cache::put($cacheKey, $payway, now()->addMinutes((int) config('payway.lifetime') - 1));
                 } catch (Throwable $e) {
                     report($e);
