@@ -3,12 +3,16 @@ set -e
 
 # Listen on the port the platform gives us (default 3000)
 PORT="${PORT:-3000}"
-sed -i "s/Listen 80/Listen ${PORT}/" /etc/apache2/ports.conf
-sed -i "s/<VirtualHost \*:80>/<VirtualHost *:${PORT}>/" /etc/apache2/sites-available/000-default.conf
+sed -ri "s/Listen [0-9]+/Listen ${PORT}/" /etc/apache2/ports.conf
+sed -ri "s/<VirtualHost \*:[0-9]+>/<VirtualHost *:${PORT}>/" /etc/apache2/sites-available/000-default.conf
 echo "ServerName localhost" > /etc/apache2/conf-available/servername.conf
 a2enconf servername > /dev/null
 
 cd /var/www/html
+
+mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
+touch storage/logs/laravel.log
+chown -R www-data:www-data storage bootstrap/cache
 
 echo "--- startup check (no secrets are printed) ---"
 echo "APP_ENV=${APP_ENV:-<NOT SET>}  APP_DEBUG=${APP_DEBUG:-<NOT SET>}  LOG_CHANNEL=${LOG_CHANNEL:-<NOT SET>}"
@@ -29,9 +33,6 @@ if [ "${RUN_SEED}" = "true" ]; then
     php artisan db:seed --force || echo "WARNING: seeding failed or was already done."
 fi
 
-# Make sure the web server can write, then copy Laravel's error log into this deploy log
-mkdir -p storage/logs
-touch storage/logs/laravel.log
 chown -R www-data:www-data storage bootstrap/cache
 tail -n 0 -F storage/logs/laravel.log &
 
