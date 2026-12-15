@@ -1,5 +1,5 @@
 @php
-    // Up to 3 contact buttons. Set SOCIAL_1_URL, SOCIAL_2_URL, SOCIAL_3_URL in .env.
+    // Up to 3 contact buttons configured via config/site.php (SOCIAL_1_URL, SOCIAL_2_URL, SOCIAL_3_URL).
     // A button only shows when its link is filled in.
     $iconMap = [
         'telegram'  => 'fa-brands fa-telegram',
@@ -14,32 +14,52 @@
     ];
 
     $socials = [];
-    foreach ([1, 2, 3] as $n) {
-        $url = trim((string) env("SOCIAL_{$n}_URL", ''));
-        if ($url === '') continue;
+    foreach (config('site.socials', []) as $item) {
+        $url = trim((string) ($item['url'] ?? ''));
+        if ($url === '') {
+            continue;
+        }
 
-        if (!preg_match('#^(https?://|mailto:|tel:)#i', $url)) $url = 'https://' . $url;
+        if (!preg_match('#^(https?://|mailto:|tel:)#i', $url)) {
+            $url = 'https://' . $url;
+        }
 
-        $key = strtolower(trim((string) env("SOCIAL_{$n}_ICON", 'telegram')));
-        $socials[] = ['url' => $url, 'icon' => $iconMap[$key] ?? $iconMap['telegram'], 'label' => ucfirst($key)];
+        if (!filter_var($url, FILTER_VALIDATE_URL) && !preg_match('#^(mailto:|tel:)#i', $url)) {
+            continue;
+        }
+
+        $key = strtolower(trim((string) ($item['icon'] ?? 'telegram')));
+        $socials[] = [
+            'url'   => $url,
+            'icon'  => $iconMap[$key] ?? $iconMap['telegram'],
+            'label' => ucfirst($key),
+        ];
     }
 
-    // Right-hand picture: FOOTER_LOGO in .env = web link, or a file name inside public/images
-    $logoSetting = trim((string) env('FOOTER_LOGO', ''));
+    // Right-hand picture: FOOTER_LOGO in env -> config('site.footer_logo') = web link, or a file name inside public/images
+    $logoSetting = trim((string) config('site.footer_logo', ''));
     $footerLogo = null;
-    if (preg_match('#^https?://#i', $logoSetting)) {
-        $footerLogo = $logoSetting;
-    } elseif ($logoSetting !== '' && is_file(public_path('images/' . ltrim($logoSetting, '/')))) {
-        $footerLogo = asset('images/' . ltrim($logoSetting, '/'));
+    if ($logoSetting !== '') {
+        if (preg_match('#^https?://#i', $logoSetting)) {
+            $footerLogo = $logoSetting;
+        } elseif (is_file(public_path('images/' . ltrim($logoSetting, '/')))) {
+            $footerLogo = asset('images/' . ltrim($logoSetting, '/'));
+        }
     }
+
+    $copyrightTemplate = (string) config(
+        'site.copyright',
+        'Copyright © {year} ' . config('app.name') . ' COMPANY LIMITED. Powered by LY'
+    );
+    $copyright = str_replace('{year}', date('Y'), $copyrightTemplate);
 @endphp
 
 <footer class="site-footer">
     <div class="footer-top">
         <div class="socials">
             @foreach ($socials as $s)
-                <a href="{{ $s['url'] }}" target="_blank" rel="noopener noreferrer" aria-label="{{ $s['label'] }}">
-                    <i class="{{ $s['icon'] }}"></i>
+                <a href="{{ $s['url'] }}" target="_blank" rel="noopener noreferrer" aria-label="{{ $s['label'] }}" title="{{ $s['label'] }}">
+                    <i class="{{ $s['icon'] }}" aria-hidden="true"></i>
                 </a>
             @endforeach
         </div>
@@ -52,8 +72,5 @@
             @endif
         </div>
     </div>
-    @php
-        $copyright = str_replace('{year}', date('Y'), (string) env('COPYRIGHT_TEXT', 'Copyright © {year} ' . config('app.name') . ' COMPANY LIMITED. Powered by LY'));
-    @endphp
     <p class="copyright">{{ $copyright }}</p>
 </footer>
