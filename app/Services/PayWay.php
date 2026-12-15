@@ -3,10 +3,13 @@
 namespace App\Services;
 
 use App\Models\Order;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
-/** Talks to ABA PayWay: creates a KHQR code and checks whether it was paid. */
+/** Talks to ABA PayWay: creates a KHQR code, receives callbacks, and verifies transactions. */
 class PayWay
 {
     public static function enabled(): bool
@@ -46,6 +49,9 @@ class PayWay
         $last = mb_substr($parts[1] ?? '', 0, 20);
         $phone = substr(preg_replace('/\D/', '', (string) $order->phone), 0, 20);
 
+        // ABA requires callback_url to be base64-encoded
+        $callbackUrl = base64_encode(route('payway.callback'));
+
         $body = [
             'req_time' => $reqTime,
             'merchant_id' => $merchant,
@@ -56,6 +62,7 @@ class PayWay
             'currency' => 'USD',
             'purchase_type' => 'purchase',
             'payment_option' => 'abapay_khqr',
+            'callback_url' => $callbackUrl,
             'lifetime' => (int) config('payway.lifetime'),
             'qr_image_template' => 'template3_color',
         ];
@@ -69,7 +76,7 @@ class PayWay
             '',                                   // items
             $g('first_name'), $g('last_name'), $g('email'), $g('phone'),
             $g('purchase_type'), $g('payment_option'),
-            '', '',                               // callback_url, return_deeplink
+            $g('callback_url'), '',               // callback_url, return_deeplink
             $g('currency'),
             '', '', '',                           // custom_fields, return_params, payout
             $g('lifetime'), $g('qr_image_template'),
@@ -97,8 +104,8 @@ class PayWay
         return ['qr_image' => $image, 'deeplink' => (string) ($json['abapay_deeplink'] ?? ''), 'amount' => $amount];
     }
 
-    /** Asks PayWay about a transaction. Returns 0 = approved, 2 = pending, 3 = declined, null = unknown. */
-    public static function checkStatus(string $tranId): ?int
+    /** Queries PayWay for full transaction status & metadata. */
+    public static function checkTransaction(string $tranId): array
     {
         $reqTime = gmdate('YmdHis');
         $merchant = (string) config('payway.merchant_id');
@@ -111,8 +118,76 @@ class PayWay
                 'hash' => self::sign([$reqTime, $merchant, $tranId]),
             ]);
 
-        $code = $response->json('data.payment_status_code');
+        $json = $response->json();
+        $result = is_array($json) ? $json : [];
+
+        Log::debug('PayWay check-transaction-2 response', [
+            'tran_id' => $tranId,
+            'http_status' => $response->status(),
+            'response' => $result,
+        ]);
+
+        return $result;
+    }
+
+    /** Returns true only when PayWay explicitly reports the transaction as approved/paid. */
+    public static function isApproved(array $txResponse): bool
+    {
+        $code = data_get($txResponse, 'data.payment_status_code');
+        if (is_numeric($code) && (int) $code === 0) {
+            return true;
+        }
+
+        $statusText = strtoupper(trim((string) (
+            data_get($txResponse, 'data.payment_status')
+            ?? data_get($txResponse, 'payment_status')
+            ?? ''
+        )));
+
+        return in_array($statusText, ['APPROVED', 'PAID', 'SUCCESS', 'COMPLETED'], true);
+    }
+
+    /** Returns 0 = approved, 2 = pending, 3 = declined, null = unknown. */
+    public static function checkStatus(string $tranId): ?int
+    {
+        $json = self::checkTransaction($tranId);
+        $code = data_get($json, 'data.payment_status_code');
 
         return is_numeric($code) ? (int) $code : null;
+    }
+
+    /** Extracts payer info, transaction IDs, amount, and paid timestamp from PayWay payload/response. */
+    public static function extractReceiptData(array $payload): array
+    {
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : $payload;
+
+        $first = trim((string) ($data['first_name'] ?? ''));
+        $last = trim((string) ($data['last_name'] ?? ''));
+        $fullName = trim($first . ' ' . $last);
+
+        $rawAmount = $data['payment_amount'] ?? $data['total_amount'] ?? $data['amount'] ?? null;
+        $paidAmount = is_numeric($rawAmount) ? (float) $rawAmount : null;
+
+        $paidAt = null;
+        $rawTime = $data['payment_date'] ?? $data['paid_at'] ?? $data['transaction_date'] ?? $data['datetime'] ?? null;
+        if (is_string($rawTime) && trim($rawTime) !== '') {
+            try {
+                $paidAt = Carbon::parse($rawTime);
+            } catch (Throwable) {
+                $paidAt = null;
+            }
+        }
+
+        return array_filter([
+            'payer_name' => $fullName !== '' ? $fullName : ($data['payer_name'] ?? $data['customer_name'] ?? null),
+            'payer_account' => $data['payer_account'] ?? $data['account_no'] ?? $data['from_account'] ?? null,
+            'payer_bank' => $data['bank_name'] ?? $data['issuer_bank'] ?? $data['bank'] ?? null,
+            'payway_trx_id' => $data['bank_ref'] ?? $data['trx_id'] ?? $data['transaction_id'] ?? $data['tran_id'] ?? null,
+            'payway_apv' => $data['apv'] ?? $data['approval_code'] ?? null,
+            'payment_type' => $data['payment_type'] ?? $data['payment_option'] ?? $data['payment_method'] ?? null,
+            'paid_amount' => $paidAmount,
+            'paid_currency' => $data['payment_currency'] ?? $data['currency'] ?? null,
+            'paid_at' => $paidAt,
+        ], fn ($v) => $v !== null && $v !== '');
     }
 }

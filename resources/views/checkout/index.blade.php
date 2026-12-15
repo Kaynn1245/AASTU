@@ -21,6 +21,9 @@
             <label for="customer_name">FULL NAME</label>
             <input id="customer_name" name="customer_name" type="text" value="{{ old('customer_name', $user->name ?? '') }}" autocomplete="name" required>
 
+            <label for="customer_tax_id">TAX ID / TIN (OPTIONAL)</label>
+            <input id="customer_tax_id" name="customer_tax_id" type="text" value="{{ old('customer_tax_id') }}" autocomplete="off">
+
             <div class="two">
                 <div>
                     <label for="email">EMAIL</label>

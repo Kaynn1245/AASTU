@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -24,7 +25,6 @@ class CheckoutController extends Controller
             return redirect()->route('cart.index')->withErrors(['cart' => 'Your cart is empty.']);
         }
 
-        // Warn early if something in the cart is no longer available
         $need = [];
         foreach ($cart['lines'] as $l) {
             $need[$l['product']->id] = ($need[$l['product']->id] ?? 0) + $l['qty'];
@@ -44,6 +44,7 @@ class CheckoutController extends Controller
     {
         $data = $request->validate([
             'customer_name' => 'required|string|max:100',
+            'customer_tax_id' => 'nullable|string|max:50',
             'email' => 'required|email|max:150',
             'phone' => ['required', 'string', 'max:20', 'regex:/^[0-9+\s().-]{8,20}$/'],
             'address' => 'required|string|max:255',
@@ -61,7 +62,6 @@ class CheckoutController extends Controller
 
         try {
             $order = DB::transaction(function () use ($raw, $data) {
-                // Lock the product rows so two customers cannot buy the last item at the same time
                 $products = Product::published()
                     ->whereIn('id', collect($raw)->pluck('product_id')->unique())
                     ->lockForUpdate()
@@ -79,7 +79,7 @@ class CheckoutController extends Controller
                     $qty = (int) $item['qty'];
                     $need[$p->id] = ($need[$p->id] ?? 0) + $qty;
 
-                    $line = $p->price * $qty;               // price from the database, never from the browser
+                    $line = $p->price * $qty;
                     $subtotal += $line;
                     $items[] = [
                         'product_id' => $p->id,
@@ -98,13 +98,14 @@ class CheckoutController extends Controller
                     }
                 }
 
-                // Shipping is calculated on the server from the real item count
                 $shipping = Cart::shippingFor((int) array_sum($need));
+                $taxId = isset($data['customer_tax_id']) ? trim((string) $data['customer_tax_id']) : '';
 
                 $order = Order::create([
                     'user_id' => Auth::id(),
                     'order_number' => $this->newOrderNumber(),
                     'customer_name' => $data['customer_name'],
+                    'customer_tax_id' => $taxId !== '' ? $taxId : null,
                     'email' => $data['email'],
                     'phone' => $data['phone'],
                     'address' => $data['address'],
@@ -135,7 +136,6 @@ class CheckoutController extends Controller
         session()->forget('cart');
         session(['last_order_id' => $order->id]);
 
-        // Bank transfer: show the QR payment page first
         if ($order->payment_method === 'bank_transfer') {
             return redirect()->route('checkout.pay', $order->order_number);
         }
@@ -143,7 +143,6 @@ class CheckoutController extends Controller
         return redirect()->route('checkout.success', $order->order_number);
     }
 
-    /** QR payment page. With PayWay keys it shows a live ABA KHQR, otherwise your static QR picture. */
     public function pay(string $number)
     {
         $order = $this->ownedOrder($number);
@@ -162,7 +161,7 @@ class CheckoutController extends Controller
             $payway = Cache::get($cacheKey);
 
             if (!$payway) {
-                $tranId = $order->order_number . '-' . strtoupper(Str::random(3)); // max 20 characters
+                $tranId = $order->order_number . '-' . strtoupper(Str::random(3));
                 try {
                     $order->update(['payment_ref' => $tranId]);
                     $payway = PayWay::generateQr($order, $tranId);
@@ -179,7 +178,6 @@ class CheckoutController extends Controller
         }
 
         if (!$payway) {
-            // Fallback: your own QR picture (BANK_QR_IMAGE in .env = web link, or a file name inside public/images)
             $setting = trim((string) env('BANK_QR_IMAGE', ''));
             if (preg_match('#^https?://#i', $setting)) {
                 $qrUrl = $setting;
@@ -191,7 +189,7 @@ class CheckoutController extends Controller
         return view('checkout.pay', compact('order', 'payway', 'qrUrl', 'error', 'usd'));
     }
 
-    /** The QR page asks this every few seconds. The server asks PayWay, the browser is never trusted. */
+    /** Browser polling endpoint: verifies with ABA PayWay and saves full receipt details. */
     public function status(string $number)
     {
         $order = $this->ownedOrder($number);
@@ -204,27 +202,74 @@ class CheckoutController extends Controller
         }
 
         try {
-            $code = PayWay::checkStatus($order->payment_ref);
+            $tx = PayWay::checkTransaction($order->payment_ref);
         } catch (Throwable $e) {
             report($e);
             return response()->json(['state' => 'pending']);
         }
 
-        if ($code === 0) {
-            $order->update([
-                'paid_at' => now(),
-                'status' => $order->status === 'pending' ? 'processing' : $order->status,
-            ]);
-            Cache::forget('payway_qr_' . $order->id);
+        if (PayWay::isApproved($tx)) {
+            $this->markOrderPaid($order, $tx);
             return response()->json(['state' => 'paid', 'redirect' => route('checkout.success', $order->order_number)]);
         }
 
-        if ($code === 3) {
-            Cache::forget('payway_qr_' . $order->id); // a refresh makes a new QR
+        $code = data_get($tx, 'data.payment_status_code');
+        if (is_numeric($code) && (int) $code === 3) {
+            Cache::forget('payway_qr_' . $order->id);
             return response()->json(['state' => 'failed']);
         }
 
         return response()->json(['state' => 'pending']);
+    }
+
+    /** Server-to-server webhook called by ABA PayWay right when the customer pays. */
+    public function callback(Request $request)
+    {
+        $payload = $request->all();
+        $tranId = trim((string) ($payload['tran_id'] ?? data_get($payload, 'data.tran_id') ?? ''));
+
+        Log::info('PayWay callback received', [
+            'tran_id' => $tranId,
+            'payload' => $payload,
+        ]);
+
+        if ($tranId === '' || !PayWay::enabled()) {
+            return response()->json(['ok' => false], 400);
+        }
+
+        $order = Order::where('payment_ref', $tranId)->first();
+        if (!$order) {
+            return response()->json(['ok' => false], 404);
+        }
+
+        try {
+            $verified = PayWay::checkTransaction($tranId);
+            if (PayWay::isApproved($verified)) {
+                $verifiedData = is_array($verified['data'] ?? null) ? $verified['data'] : [];
+                $merged = array_merge(
+                    array_filter($payload, fn ($v) => $v !== null && $v !== ''),
+                    array_filter($verifiedData, fn ($v) => $v !== null && $v !== '')
+                );
+                $this->markOrderPaid($order, $merged);
+            }
+        } catch (Throwable $e) {
+            report($e);
+            return response()->json(['ok' => false], 500);
+        }
+
+        return response()->json(['ok' => true]);
+    }
+
+    private function markOrderPaid(Order $order, array $txData): void
+    {
+        $receipt = PayWay::extractReceiptData($txData);
+
+        $order->update(array_merge($receipt, [
+            'paid_at' => $receipt['paid_at'] ?? $order->paid_at ?? now(),
+            'status' => $order->status === 'pending' ? 'processing' : $order->status,
+        ]));
+
+        Cache::forget('payway_qr_' . $order->id);
     }
 
     public function success(string $number)
@@ -234,7 +279,6 @@ class CheckoutController extends Controller
         return view('checkout.success', compact('order'));
     }
 
-    /** Only the person who just ordered, or the logged-in owner, can open an order page. */
     private function ownedOrder(string $number, bool $withItems = false): Order
     {
         $query = Order::where('order_number', $number);

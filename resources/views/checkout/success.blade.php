@@ -13,6 +13,9 @@
         <div class="box">
             <h2>DELIVERY</h2>
             <p>{{ $order->customer_name }}</p>
+            @if ($order->customer_tax_id)
+                <p>Tax ID: <strong>{{ $order->customer_tax_id }}</strong></p>
+            @endif
             <p>{{ $order->address }}</p>
             <p>{{ $order->city }}, {{ $order->country }}</p>
             <p>{{ $order->email }}</p>
@@ -21,8 +24,39 @@
 
         <div class="box">
             <h2>PAYMENT</h2>
-            @if ($order->payment_method === 'bank_transfer')
+            @if ($order->payment_method === 'bank_transfer' && ($order->payway_trx_id || $order->payway_apv || $order->payment_ref))
+                <p><strong>ABA PAYWAY &middot; KHQR</strong></p>
+                @if ($order->customer_tax_id)
+                    <p>Client Tax ID: <strong>{{ $order->customer_tax_id }}</strong></p>
+                @endif
+                @if ($order->payer_name)
+                    <p>Paid by: <strong>{{ $order->payer_name }}</strong></p>
+                @endif
+                @if ($order->payer_bank)
+                    <p>From bank: <strong>{{ $order->payer_bank }}</strong></p>
+                @endif
+                @if ($order->payer_account)
+                    <p>Account number: <strong>{{ $order->payer_account }}</strong></p>
+                @endif
+                @if ($order->payway_trx_id)
+                    <p>Transaction ID: <strong>{{ $order->payway_trx_id }}</strong></p>
+                @endif
+                @if ($order->payway_apv)
+                    <p>Approval code (APV): <strong>{{ $order->payway_apv }}</strong></p>
+                @endif
+                @if ($order->paid_amount)
+                    <p>Amount paid: <strong>{{ number_format((float) $order->paid_amount, 2) }} {{ $order->paid_currency ?? 'USD' }}</strong></p>
+                @else
+                    <p>Amount: <strong>{{ number_format($order->total, 0, ',', '.') }}₫</strong></p>
+                @endif
+                @if ($order->payment_ref)
+                    <p>Reference: <strong>{{ $order->payment_ref }}</strong></p>
+                @endif
+            @elseif ($order->payment_method === 'bank_transfer')
                 <p><strong>BANK TRANSFER</strong></p>
+                @if ($order->customer_tax_id)
+                    <p>Client Tax ID: <strong>{{ $order->customer_tax_id }}</strong></p>
+                @endif
                 <p>Bank: {{ env('BANK_NAME', 'Your bank name') }}</p>
                 <p>Account number: {{ env('BANK_ACCOUNT', '0000 0000 0000') }}</p>
                 <p>Account holder: {{ env('BANK_HOLDER', config('app.name')) }}</p>
@@ -31,9 +65,13 @@
                 <p class="muted">Payments are checked by hand. No online payment gateway is connected.</p>
             @else
                 <p><strong>CASH ON DELIVERY</strong></p>
+                @if ($order->customer_tax_id)
+                    <p>Client Tax ID: <strong>{{ $order->customer_tax_id }}</strong></p>
+                @endif
                 <p>Please prepare {{ number_format($order->total, 0, ',', '.') }}₫ in cash.</p>
             @endif
-                        @if ($order->paid_at)
+
+            @if ($order->paid_at)
                 <p><strong>PAID</strong> &mdash; payment received {{ $order->paid_at }}</p>
             @endif
             <p class="muted">Status: {{ strtoupper($order->status) }}</p>
@@ -55,7 +93,7 @@
                     </tr>
                 @endforeach
             </tbody>
-                        <tfoot>
+            <tfoot>
                 <tr><td colspan="4" class="left">SUBTOTAL</td><td>{{ number_format($order->subtotal, 0, ',', '.') }}₫</td></tr>
                 <tr><td colspan="4" class="left">SHIPPING</td><td>{{ $order->shipping_fee > 0 ? number_format($order->shipping_fee, 0, ',', '.') . '₫' : 'FREE' }}</td></tr>
                 <tr><td colspan="4" class="left"><strong>TOTAL</strong></td><td><strong>{{ number_format($order->total, 0, ',', '.') }}₫</strong></td></tr>

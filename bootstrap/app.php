@@ -14,6 +14,11 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // The live site sits behind the hosting platform's HTTPS proxy
         $middleware->trustProxies(at: '*');
+
+        // Allow ABA PayWay server-to-server payment callbacks without a CSRF token
+        $middleware->validateCsrfTokens(except: [
+            'payway/callback',
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

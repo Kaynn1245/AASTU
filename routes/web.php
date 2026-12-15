@@ -20,6 +20,7 @@ Route::post('/checkout', [CheckoutController::class, 'store'])->middleware('thro
 Route::get('/checkout/success/{number}', [CheckoutController::class, 'success'])->name('checkout.success');
 Route::get('/checkout/pay/{number}', [CheckoutController::class, 'pay'])->name('checkout.pay');
 Route::get('/checkout/pay/{number}/status', [CheckoutController::class, 'status'])->middleware('throttle:40,1')->name('checkout.status');
+Route::post('/payway/callback', [CheckoutController::class, 'callback'])->name('payway.callback');
 
 Route::get('/about', [PageController::class, 'about'])->name('about');
 Route::get('/contact', [PageController::class, 'contact'])->name('contact');
