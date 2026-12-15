@@ -17,10 +17,16 @@ class PayWay
         return filled(config('payway.merchant_id')) && filled(config('payway.api_key'));
     }
 
-private static function base(): string
+    private static function base(): string
     {
         $configuredUrl = trim((string) config('payway.api_url'));
         if ($configuredUrl !== '') {
+            $parts = parse_url($configuredUrl);
+            if (!empty($parts['scheme']) && !empty($parts['host'])) {
+                $port = isset($parts['port']) ? ':' . $parts['port'] : '';
+                return $parts['scheme'] . '://' . $parts['host'] . $port;
+            }
+
             return rtrim($configuredUrl, '/');
         }
 
@@ -32,13 +38,18 @@ private static function base(): string
     /** PayWay hash: base64( HMAC-SHA512( fields joined with nothing, api key ) ) */
     private static function sign(array $fields): string
     {
-        return base64_encode(hash_hmac('sha512', implode('', $fields), (string) config('payway.api_key'), true));
+        $key = (string) config('payway.api_key');
+        $message = implode('', array_map(static fn ($v) => (string) $v, $fields));
+
+        return base64_encode(hash_hmac('sha512', $message, $key, true));
     }
 
     /** Order total in VND converted to a USD string such as "12.34" (rounded up to the cent). */
     public static function usdAmount(int $vnd): string
     {
-        $usd = ceil(($vnd / config('payway.vnd_per_usd')) * 100) / 100;
+        $rate = max((float) config('payway.vnd_per_usd', 25000), 1.0);
+        $usd = ceil(($vnd / $rate) * 100) / 100;
+
         return number_format(max(0.01, $usd), 2, '.', '');
     }
 
@@ -47,12 +58,13 @@ private static function base(): string
     {
         $reqTime = gmdate('YmdHis');
         $merchant = (string) config('payway.merchant_id');
-        $amount = self::usdAmount((int) $order->total);
+        $amount = self::usdAmount((int) round((float) $order->total));
 
-        $parts = preg_split('/\s+/', trim(preg_replace('/[^\p{L}\s]/u', '', $order->customer_name)), 2);
+        $cleanName = trim((string) preg_replace('/[^\p{L}\s]/u', '', (string) $order->customer_name));
+        $parts = $cleanName !== '' ? preg_split('/\s+/', $cleanName, 2) : [];
         $first = mb_substr($parts[0] ?? '', 0, 20) ?: 'Customer';
         $last = mb_substr($parts[1] ?? '', 0, 20);
-        $phone = substr(preg_replace('/\D/', '', (string) $order->phone), 0, 20);
+        $phone = substr((string) preg_replace('/\D/', '', (string) $order->phone), 0, 20);
 
         // ABA requires callback_url to be base64-encoded
         $callbackUrl = base64_encode(route('payway.callback'));
@@ -62,20 +74,24 @@ private static function base(): string
             'merchant_id' => $merchant,
             'tran_id' => $tranId,
             'first_name' => $first,
-            'email' => mb_substr($order->email, 0, 50),
+            'email' => mb_substr((string) $order->email, 0, 50),
             'amount' => $amount,
             'currency' => 'USD',
             'purchase_type' => 'purchase',
             'payment_option' => 'abapay_khqr',
             'callback_url' => $callbackUrl,
-            'lifetime' => (int) config('payway.lifetime'),
+            'lifetime' => max((int) config('payway.lifetime', 10), 1),
             'qr_image_template' => 'template3_color',
         ];
-        if ($last !== '') $body['last_name'] = $last;
-        if (strlen($phone) >= 8) $body['phone'] = $phone;
+        if ($last !== '') {
+            $body['last_name'] = $last;
+        }
+        if (strlen($phone) >= 8) {
+            $body['phone'] = $phone;
+        }
 
         // Hash field order is fixed by ABA. Fields we do not send count as empty text.
-        $g = fn (string $k) => (string) ($body[$k] ?? '');
+        $g = static fn (string $k) => (string) ($body[$k] ?? '');
         $body['hash'] = self::sign([
             $g('req_time'), $g('merchant_id'), $g('tran_id'), $g('amount'),
             '',                                   // items
@@ -90,9 +106,13 @@ private static function base(): string
         $response = Http::acceptJson()->asJson()->timeout(20)
             ->post(self::base() . '/api/payment-gateway/v1/payments/generate-qr', $body);
 
+        if (!$response->successful()) {
+            throw new RuntimeException('PayWay did not answer (HTTP ' . $response->status() . ').');
+        }
+
         $json = $response->json();
         if (!is_array($json)) {
-            throw new RuntimeException('PayWay did not answer (HTTP ' . $response->status() . ').');
+            throw new RuntimeException('PayWay returned an invalid response format.');
         }
 
         $code = (string) ($json['status']['code'] ?? '');
@@ -106,7 +126,11 @@ private static function base(): string
             throw new RuntimeException('PayWay returned no QR image.');
         }
 
-        return ['qr_image' => $image, 'deeplink' => (string) ($json['abapay_deeplink'] ?? ''), 'amount' => $amount];
+        return [
+            'qr_image' => $image,
+            'deeplink' => (string) ($json['abapay_deeplink'] ?? ''),
+            'amount' => $amount,
+        ];
     }
 
     /** Queries PayWay for full transaction status & metadata. */
@@ -122,6 +146,10 @@ private static function base(): string
                 'tran_id' => $tranId,
                 'hash' => self::sign([$reqTime, $merchant, $tranId]),
             ]);
+
+        if (!$response->successful()) {
+            throw new RuntimeException('PayWay check-transaction-2 failed (HTTP ' . $response->status() . ').');
+        }
 
         $json = $response->json();
         $result = is_array($json) ? $json : [];
@@ -193,6 +221,6 @@ private static function base(): string
             'paid_amount' => $paidAmount,
             'paid_currency' => $data['payment_currency'] ?? $data['currency'] ?? null,
             'paid_at' => $paidAt,
-        ], fn ($v) => $v !== null && $v !== '');
+        ], static fn ($v) => $v !== null && $v !== '');
     }
 }
