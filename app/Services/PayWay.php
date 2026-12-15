@@ -17,8 +17,13 @@ class PayWay
         return filled(config('payway.merchant_id')) && filled(config('payway.api_key'));
     }
 
-    private static function base(): string
+private static function base(): string
     {
+        $configuredUrl = trim((string) config('payway.api_url'));
+        if ($configuredUrl !== '') {
+            return rtrim($configuredUrl, '/');
+        }
+
         return config('payway.env') === 'production'
             ? 'https://checkout.payway.com.kh'
             : 'https://checkout-sandbox.payway.com.kh';
